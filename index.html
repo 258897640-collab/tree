@@ -3,383 +3,650 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>閃光粒子聖誕樹：宇宙星海</title>
+    <title>宁静梦幻的太空圣诞树</title>
+    <!-- Tailwind CSS for styling UI elements -->
     <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js for 3D rendering -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/tone@14.7.58/build/Tone.js"></script>
+    <!-- Tone.js for ambient background music -->
+    <script src="https://unpkg.com/tone@14.8.49/build/Tone.js"></script>
     <style>
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap');
-        body {
-            font-family: 'Inter', sans-serif;
-            margin: 0;
-            overflow: hidden; /* 防止滑动时出现滚动条 */
-            background-color: #02020a; /* 更深的背景色模擬宇宙 */
+        /* General styling for the 3D canvas */
+        body { margin: 0; overflow: hidden; background-color: #000010; }
+        #app { width: 100vw; height: 100vh; position: relative; }
+        canvas { display: block; }
+
+        /* Custom glow effect for UI text */
+        .glow-text {
+            text-shadow: 0 0 8px rgba(255, 255, 255, 0.8), 0 0 15px rgba(173, 216, 230, 0.6);
         }
-        canvas {
-            display: block;
-            width: 100%;
-            height: 100%;
+
+        /* Specific font for the title, mimicking calligraphy/elegance */
+        .calligraphy-font {
+            font-family: 'Georgia', 'Times New Roman', serif;
+            letter-spacing: 0.1em;
         }
     </style>
 </head>
-<body class="text-white">
-
-    <div id="controls" class="absolute top-4 left-1/2 transform -translate-x-1/2 z-10 flex space-x-4 bg-gray-900/70 p-3 rounded-xl shadow-2xl">
-        <button id="toggleMusic" class="px-6 py-3 bg-red-600 hover:bg-red-700 text-white font-bold text-lg rounded-full transition duration-300 shadow-xl shadow-red-500/50 active:shadow-sm">
-            🎶 播放聖誕音樂
-        </button>
+<body>
+    <div id="app">
+        <!-- Overlay for instructions and loading -->
+        <div id="overlay" class="absolute inset-0 bg-black bg-opacity-90 flex flex-col items-center justify-center z-10 p-6 text-white text-center">
+            <h1 class="text-4xl md:text-6xl font-bold mb-4 calligraphy-font glow-text">太空圣诞树</h1>
+            <p class="text-lg md:text-xl mb-8">点击此处进入宁静、梦幻的太空圣诞</p>
+            <div id="interaction-message" class="text-sm opacity-75">
+                （支持设备倾斜（陀螺仪）、滑动变换视角，以及触控粒子爆破）
+            </div>
+        </div>
     </div>
 
-    <div id="container"></div>
-
     <script>
-        // --- 全局變量 ---
-        let scene, camera, renderer, controls;
-        let treeParticleSystem;
-        let starParticleSystem; // 星空背景的粒子系統
-        let numTreeParticles = 20000; 
-        let numStarParticles = 70000; // 星空粒子數量
-        let clock = new THREE.Clock();
-        let isMusicPlaying = false;
-        let polySynth;
-        const color = new THREE.Color();
-        
-        // --- Tone.js 音樂設置 ---
-        function setupMusic() {
-            // 使用 DuoSynth 創造一個更溫暖、更豐滿的音色
-            polySynth = new Tone.PolySynth(Tone.DuoSynth, {
-                voice0: {
-                    oscillator: { type: "sawtooth" },
-                    envelope: { attack: 0.01, decay: 0.5, sustain: 0.2, release: 2 }
+        // --- Global Variables ---
+        let scene, camera, renderer;
+        let pivot; // 新增：用于轨道控制的中心支点
+        let particleTree, decorationParticles;
+        let textMesh;
+        let backgroundStars, snowParticles;
+        const clock = new THREE.Clock();
+        let audioStarted = false;
+        let treeRotationRate = 0.0005; // 极度缓慢的自转
+        let isDeviceOrientationSupported = false;
+
+        // --- Camera and Drag/Gyro Interaction Variables ---
+        let targetRotationX = 0; // 累计旋转目标（来自拖动/滑动）
+        let targetRotationY = 0; 
+        let gyroOffsetX = 0;     // 陀螺仪的相对偏移量 (作用于camera)
+        let gyroOffsetY = 0;
+        let isDragging = false;
+        let previousMousePosition = { x: 0, y: 0 };
+        const dragSensitivity = 0.005; // 鼠标/触摸滑动速度
+
+        // --- Firebase/API Placeholder (Not used for this 3D app, but structure remains) ---
+        const apiKey = ""; 
+
+        // --- Tone.js Setup for Ambient BGM ---
+        const startAudio = () => {
+            if (audioStarted) return;
+            audioStarted = true;
+            Tone.start();
+
+            // 1. Lo-Fi/Ambient Synth Pad
+            const synth = new Tone.PolySynth(Tone.Synth, {
+                oscillator: { type: "sawtooth" },
+                envelope: {
+                    attack: 4,
+                    decay: 0.5,
+                    sustain: 0.5,
+                    release: 8
                 },
-                voice1: {
-                    oscillator: { type: "sine" },
-                    envelope: { attack: 0.01, decay: 0.5, sustain: 0.2, release: 2 }
-                },
-                volume: -10
+                volume: -15
             }).toDestination();
 
-            // 簡單的節日氛圍旋律
-            const melody = [
-                { note: "G4", time: "0", duration: "4n" },
-                { note: "C5", time: "4n", duration: "4n" },
-                { note: "B4", time: "2n", duration: "8n" },
-                { note: "A4", time: "2n + 8n", duration: "8n" },
-                { note: "G4", time: "3n", duration: "4n" },
-            ];
+            const notes = ["C3", "Eb3", "G3", "Bb3"];
+            let noteIndex = 0;
 
-            const part = new Tone.Part((time, value) => {
-                polySynth.triggerAttackRelease(value.note, value.duration, time);
-            }, melody).start(0);
+            // Simple loop for sustained, non-intrusive sound
+            new Tone.Loop(time => {
+                synth.triggerAttackRelease(notes[noteIndex], "4n", time);
+                noteIndex = (noteIndex + 1) % notes.length;
+            }, "2n").start(0);
 
-            // 設置循環
-            part.loop = true;
-            part.loopEnd = "2m"; // 循環周期
-            Tone.Transport.bpm.value = 100;
-        }
+            // 2. Optional: Subtle, distant chimes (enhances immersion)
+            const chimes = new Tone.Sampler({
+                urls: {
+                    "C4": "https://tonejs.github.io/audio/casio/low_mid_hi.mp3", // Using a placeholder sound
+                },
+                onload: () => {
+                    new Tone.Loop(time => {
+                        // Play a chime at a very low volume and random timing
+                        chimes.triggerAttackRelease("C5", "8n", time, 0.1);
+                    }, "2m").start(Tone.Time("4n").toSeconds() + Math.random() * 2);
+                },
+                volume: -30
+            }).toDestination();
 
-        function toggleMusic() {
-            if (isMusicPlaying) {
-                Tone.Transport.stop();
-                document.getElementById('toggleMusic').textContent = '🎶 播放聖誕音樂';
-            } else {
-                // 確保 Tone.js 初始啟動 (需要用戶交互)
-                Tone.start().then(() => {
-                    Tone.Transport.start();
-                    document.getElementById('toggleMusic').textContent = '⏸ 暫停音樂';
-                });
-            }
-            isMusicPlaying = !isMusicPlaying;
-        }
+            Tone.Transport.start();
+        };
 
-        // --- Three.js 初始化 ---
+        // --- Initialization ---
         function init() {
-            // 场景
+            // Scene
             scene = new THREE.Scene();
-            scene.fog = new THREE.Fog(0x02020a, 10, 40); // 調整霧化，與新背景色匹配
+            scene.fog = new THREE.FogExp2(0x000010, 0.0005);
 
-            // 摄像机
+            // Camera
             camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
-            camera.position.set(0, 5, 12);
+            camera.position.z = 120;
+            camera.position.y = 30;
 
-            // 渲染器
+            // Renderer
             renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-            renderer.setSize(window.innerWidth, window.innerHeight);
             renderer.setPixelRatio(window.devicePixelRatio);
-            renderer.setClearColor(0x02020a, 1);
-            document.getElementById('container').appendChild(renderer.domElement);
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setClearColor(0x000010, 1);
+            document.getElementById('app').appendChild(renderer.domElement);
 
-            // 轨道控制器 (用於滑鼠/手指滑動改變方位)
-            controls = new THREE.OrbitControls(camera, renderer.domElement);
-            controls.enableDamping = true; 
-            controls.dampingFactor = 0.05;
-            controls.minDistance = 3;
-            controls.maxDistance = 30;
-            controls.maxPolarAngle = Math.PI / 2 + 0.3; 
-            controls.autoRotate = true; // 默認自動旋轉
-            controls.autoRotateSpeed = 0.5;
-
-            // 光源 - 輔助粒子發光
-            const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+            // Lighting (Simulating particle glow)
+            const ambientLight = new THREE.AmbientLight(0x404040, 5); 
             scene.add(ambientLight);
 
-            // 創建粒子聖誕樹和星空
-            createStarryBackground();
-            createLayeredParticleTree();
+            const pointLight = new THREE.PointLight(0xffffff, 50, 500);
+            pointLight.position.set(0, 50, 0);
+            scene.add(pointLight);
 
-            // 窗口大小調整處理
-            window.addEventListener('resize', onWindowResize, false);
+            // 核心支点 (Pivot) - 用于拖动/滑动旋转
+            pivot = new THREE.Object3D();
+            scene.add(pivot);
 
-            // 設置音樂
-            setupMusic();
+            // Create Components - 靠近树体的元素添加到 Pivot，背景元素添加到 Scene
+            createParticleTree();
+            createDecorationParticles();
+            createSpaceBackground();
+            createForegroundText();
+            setupInteractivity();
+
+            // Initial Resize
+            onWindowResize();
+
+            // Start the render loop
+            animate();
         }
 
-        // --- 創造更漂亮的層疊粒子聖誕樹 ---
-        function createLayeredParticleTree() {
+        // --- 1. Core Object: 3D Particle Christmas Tree ---
+        function createParticleTree() {
+            const particleCount = 15000;
+            const positions = new Float32Array(particleCount * 3);
+            const colors = new Float32Array(particleCount * 3);
+
             const geometry = new THREE.BufferGeometry();
-            const positions = new Float32Array(numTreeParticles * 3);
-            const colors = new Float32Array(numTreeParticles * 3); // 用於存儲顏色，實現漸變或變化
-            const sizes = new Float32Array(numTreeParticles); 
-            const basePositions = []; 
+            const color = new THREE.Color();
 
-            const totalHeight = 12; 
-            const layers = 5; // 樹的層數
-            let particleIndex = 0;
+            for (let i = 0; i < particleCount; i++) {
+                // Position particles in a cone shape (height 100, radius up to 40)
+                const h = Math.random() * 100;
+                const r = (1 - h / 100) * 40 * Math.random();
+                const theta = Math.random() * Math.PI * 2;
 
-            for (let l = 0; l < layers; l++) {
-                const layerHeight = totalHeight / layers;
-                const layerYStart = l * layerHeight;
-                const layerYEnd = (l + 1) * layerHeight;
-                const layerBaseRadius = 5 * (1 - l / layers) + 0.5; // 上層半徑更小
-                const particlesPerLayer = Math.floor(numTreeParticles / layers);
+                positions[i * 3 + 0] = r * Math.cos(theta);
+                positions[i * 3 + 1] = h;
+                positions[i * 3 + 2] = r * Math.sin(theta);
 
-                for (let i = 0; i < particlesPerLayer; i++) {
-                    if (particleIndex >= numTreeParticles) break;
-
-                    // 隨機高度，略微集中在層中心
-                    const y = THREE.MathUtils.randFloat(layerYStart, layerYEnd) - 4; // 整體向上移動，使樹基座在 y=-1 附近
-
-                    // 根據 y 在當前層內的比例計算半徑
-                    const localY = y - (layerYStart - 4);
-                    const localR = layerBaseRadius * (1 - localY / layerHeight);
-                    
-                    const r = THREE.MathUtils.randFloat(0, localR * 0.8 + 0.5); // 確保粒子在錐形內部
-
-                    const angle = Math.random() * Math.PI * 2;
-                    const x = r * Math.cos(angle);
-                    const z = r * Math.sin(angle);
-
-                    positions[particleIndex * 3] = x;
-                    positions[particleIndex * 3 + 1] = y; 
-                    positions[particleIndex * 3 + 2] = z;
-
-                    basePositions.push(new THREE.Vector3(x, y, z));
-
-                    // 初始顏色（將在 animate 中被覆蓋）
-                    colors[particleIndex * 3] = 1.0; 
-                    colors[particleIndex * 3 + 1] = 1.0; 
-                    colors[particleIndex * 3 + 2] = 1.0; 
-
-                    // 粒子大小
-                    sizes[particleIndex] = THREE.MathUtils.randFloat(3, 8);
-                    
-                    particleIndex++;
+                // Assign classic Space Christmas colors (Green, Blue, White)
+                if (Math.random() < 0.6) {
+                    color.setHex(0x187352); // Deep Green
+                } else if (Math.random() < 0.85) {
+                    color.setHex(0xADD8E6); // Light Blue/Ice
+                } else {
+                    color.setHex(0xffffff); // White/Bright
                 }
-            }
-
-            geometry.setAttribute('position', new THREE.BufferAttribute(positions.slice(0, particleIndex * 3), 3));
-            geometry.setAttribute('color', new THREE.BufferAttribute(colors.slice(0, particleIndex * 3), 3));
-            geometry.setAttribute('size', new THREE.BufferAttribute(sizes.slice(0, particleIndex), 1));
-            geometry.basePositions = basePositions.slice(0, particleIndex); 
-
-            // 材質使用頂點顏色
-            const material = new THREE.PointsMaterial({
-                size: 0.1, 
-                transparent: true,
-                opacity: 0.9,
-                depthWrite: false, 
-                blending: THREE.AdditiveBlending, 
-                vertexColors: true, // 啟用頂點顏色
-            });
-
-            treeParticleSystem = new THREE.Points(geometry, material);
-            scene.add(treeParticleSystem);
-
-            // 頂部的星星
-            const starGeometry = new THREE.BufferGeometry();
-            starGeometry.setAttribute('position', new THREE.Float32BufferAttribute([0, totalHeight - 4 + 1, 0], 3));
-            starGeometry.setAttribute('size', new THREE.Float32BufferAttribute([30], 1));
-            const starMaterial = new THREE.PointsMaterial({
-                color: 0xffffff,
-                size: 0.5,
-                transparent: true,
-                blending: THREE.AdditiveBlending,
-                opacity: 1.0,
-            });
-            const treeStar = new THREE.Points(starGeometry, starMaterial);
-            scene.add(treeStar);
-            treeParticleSystem.treeStar = treeStar; // 附加到主系統方便在動畫中控制
-        }
-
-        // --- 創造宇宙星海背景 (美化版，集中在樹下) ---
-        function createStarryBackground() {
-            const geometry = new THREE.BufferGeometry();
-            const positions = new Float32Array(numStarParticles * 3);
-            const colors = new Float32Array(numStarParticles * 3); // 新增顏色緩衝區
-            const sizes = new Float32Array(numStarParticles);
-            const basePositions = []; // 新增基礎位置用於漂移計算
-
-            const cylinderRadius = 40; // 星海的水平半徑
-            const cylinderHeight = 10; // 星海在 Y 軸上的高度，集中在樹基座附近 (-5 到 5)
-            const tempColor = new THREE.Color();
-
-            for (let i = 0; i < numStarParticles; i++) {
-                // 匯聚在樹下：粒子集中在 Y=0 附近
-                const r = Math.sqrt(Math.random()) * cylinderRadius; // 越靠近中心越密
-                const angle = Math.random() * Math.PI * 2;
-
-                const x = r * Math.cos(angle);
-                const z = r * Math.sin(angle);
-                const y = THREE.MathUtils.randFloat(-cylinderHeight / 2, cylinderHeight / 2); // Y 集中在 -5 到 5
-
-                positions[i * 3] = x;
-                positions[i * 3 + 1] = y;
-                positions[i * 3 + 2] = z;
-
-                basePositions.push(new THREE.Vector3(x, y, z)); // 儲存原始位置
-
-                // 隨機大小，更細微
-                sizes[i] = THREE.MathUtils.randFloat(0.5, 3.0);
-                
-                // 賦予星星微妙的顏色變化 (白、淺藍、淺紅)
-                const hue = Math.random() < 0.8 ? 0 : (Math.random() < 0.5 ? 0.6 : 0.05); 
-                const saturation = THREE.MathUtils.randFloat(0.0, 0.4);
-                const lightness = THREE.MathUtils.randFloat(0.6, 1.0);
-                tempColor.setHSL(hue, saturation, lightness);
-
-                colors[i * 3] = tempColor.r;
-                colors[i * 3 + 1] = tempColor.g;
-                colors[i * 3 + 2] = tempColor.b;
+                color.toArray(colors, i * 3);
             }
 
             geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-            geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3)); // 設置顏色屬性
-            geometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
-            geometry.basePositions = basePositions; // 附加原始位置
+            geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
             const material = new THREE.PointsMaterial({
-                size: 0.1, 
-                transparent: true,
-                opacity: 0.8,
-                depthWrite: false,
+                size: 1.5,
+                vertexColors: true,
                 blending: THREE.AdditiveBlending,
-                vertexColors: true, // 啟用頂點顏色，使星星有不同顏色
+                transparent: true,
+                opacity: 0.9,
+                sizeAttenuation: true
             });
 
-            starParticleSystem = new THREE.Points(geometry, material);
-            scene.add(starParticleSystem);
+            particleTree = new THREE.Points(geometry, material);
+            particleTree.position.y = -20; // Lower the tree slightly
+            pivot.add(particleTree); // 添加到 pivot
         }
 
+        // --- 1. Decoration Particles (Flowing Lights) ---
+        function createDecorationParticles() {
+            const count = 2000;
+            const positions = new Float32Array(count * 3);
+            const geometry = new THREE.BufferGeometry();
+            // Custom attribute for tracking phase/flow progress
+            const spiralProgress = new Float32Array(count);
 
-        // --- 窗口大小調整 ---
-        function onWindowResize() {
-            camera.aspect = window.innerWidth / window.innerHeight;
-            camera.updateProjectionMatrix();
-            renderer.setSize(window.innerWidth, window.innerHeight);
+            for (let i = 0; i < count; i++) {
+                // Initialize particles randomly near the cone area
+                const h = Math.random() * 100;
+                const r = (1 - h / 100) * 40 * 0.8;
+                const theta = Math.random() * Math.PI * 2;
+
+                positions[i * 3 + 0] = r * Math.cos(theta);
+                positions[i * 3 + 1] = h;
+                positions[i * 3 + 2] = r * Math.sin(theta);
+
+                // Start progress at a random point in the loop
+                spiralProgress[i] = Math.random();
+            }
+
+            geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            geometry.setAttribute('spiralProgress', new THREE.BufferAttribute(spiralProgress, 1));
+
+            const material = new THREE.PointsMaterial({
+                color: 0xFFD700, // Gold/Yellow
+                size: 2.5,
+                blending: THREE.AdditiveBlending,
+                transparent: true,
+                opacity: 0.8,
+                sizeAttenuation: true
+            });
+
+            decorationParticles = new THREE.Points(geometry, material);
+            decorationParticles.position.y = -20;
+            pivot.add(decorationParticles); // 添加到 pivot
         }
 
-        // --- 動畫循環 ---
+        // --- 2. Foreground Element: Calligraphy Text ---
+        function createForegroundText() {
+            // Using Canvas to generate elegant text as a texture
+            const canvas = document.createElement('canvas');
+            const context = canvas.getContext('2d');
+            const text = "Merry Christmas";
+            
+            // 修复文字裁剪问题：增加画布高度并调整字体大小和位置
+            canvas.width = 1024;
+            canvas.height = 300; // 增加高度以提供更多垂直空间
+
+            context.fillStyle = 'rgba(0, 0, 0, 0)';
+            context.fillRect(0, 0, canvas.width, canvas.height);
+
+            context.font = 'bold 120px Georgia, serif'; // 稍微减小字体大小
+            context.fillStyle = 'rgba(255, 255, 255, 1)';
+            context.textAlign = 'center';
+            // 将基线位置调整到中心附近，确保所有字母可见
+            context.fillText(text, canvas.width / 2, canvas.height / 2 + 40); 
+
+            const texture = new THREE.CanvasTexture(canvas);
+            texture.needsUpdate = true;
+
+            const material = new THREE.MeshBasicMaterial({
+                map: texture,
+                transparent: true,
+                opacity: 0.9,
+                blending: THREE.AdditiveBlending,
+                side: THREE.DoubleSide,
+                // Simulating glow by strong emissive property
+                emissive: 0xFFD700, // Gold
+                emissiveIntensity: 2
+            });
+
+            const geometry = new THREE.PlaneGeometry(100, 25);
+            textMesh = new THREE.Mesh(geometry, material);
+            textMesh.position.set(0, 90, 0); // Above the tree
+            pivot.add(textMesh); // 添加到 pivot
+        }
+
+        // --- 3. Background & Environment ---
+        function createSpaceBackground() {
+            // Background Stars (Far away)
+            const starCount = 30000;
+            const starPositions = new Float32Array(starCount * 3);
+            const starGeometry = new THREE.BufferGeometry();
+
+            for (let i = 0; i < starCount; i++) {
+                const distance = 500 + Math.random() * 500; // Far away
+                const angle = Math.random() * Math.PI * 2;
+                const tilt = Math.acos((Math.random() * 2) - 1);
+
+                starPositions[i * 3 + 0] = distance * Math.sin(tilt) * Math.cos(angle);
+                starPositions[i * 3 + 1] = distance * Math.sin(tilt) * Math.sin(angle);
+                starPositions[i * 3 + 2] = distance * Math.cos(tilt);
+            }
+
+            starGeometry.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+
+            const starMaterial = new THREE.PointsMaterial({
+                color: 0xAAAAFF, // Blueish white
+                size: 0.5,
+                blending: THREE.AdditiveBlending
+            });
+
+            backgroundStars = new THREE.Points(starGeometry, starMaterial);
+            scene.add(backgroundStars); // 保持在 Scene，以便背景看起来是无限远的，且不参与拖动旋转
+
+            // Environment Snow Particles (Space Dust/Snow)
+            const snowCount = 1000;
+            const snowPositions = new Float32Array(snowCount * 3);
+            const snowGeometry = new THREE.BufferGeometry();
+            for (let i = 0; i < snowCount; i++) {
+                snowPositions[i * 3 + 0] = (Math.random() - 0.5) * 800;
+                snowPositions[i * 3 + 1] = Math.random() * 800 - 100;
+                snowPositions[i * 3 + 2] = (Math.random() - 0.5) * 800;
+            }
+            snowGeometry.setAttribute('position', new THREE.BufferAttribute(snowPositions, 3));
+
+            const snowMaterial = new THREE.PointsMaterial({
+                color: 0xDDDDFF, // Light blue/silver
+                size: 2,
+                transparent: true,
+                opacity: 0.4,
+                blending: THREE.AdditiveBlending,
+                sizeAttenuation: true
+            });
+
+            snowParticles = new THREE.Points(snowGeometry, snowMaterial);
+            scene.add(snowParticles); // 保持在 Scene
+        }
+
+        // --- Animation Loop ---
         function animate() {
             requestAnimationFrame(animate);
 
+            const delta = clock.getDelta();
             const elapsed = clock.getElapsedTime();
 
-            // 1. 聖誕樹粒子閃爍、漂浮和自動變色
-            if (treeParticleSystem) {
-                const positions = treeParticleSystem.geometry.attributes.position.array;
-                const colors = treeParticleSystem.geometry.attributes.color.array;
-                const basePositions = treeParticleSystem.geometry.basePositions;
-                const sizes = treeParticleSystem.geometry.attributes.size.array;
-                const numTreeParticlesInUse = basePositions.length;
+            // 1. Tree Slow Rotation and Sway
+            particleTree.rotation.y += treeRotationRate;
 
-                // 自動顏色變換（使用 HSL 週期性變化）
-                const hueShift = elapsed * 0.05;
+            // Gentle sway motion (sin/cos on rotation/position)
+            const swayIntensity = 0.05;
+            particleTree.rotation.z = Math.sin(elapsed * 0.1) * 0.05;
+            particleTree.position.x = Math.sin(elapsed * 0.2) * swayIntensity;
+            particleTree.position.z = Math.cos(elapsed * 0.15) * swayIntensity;
 
-                for (let i = 0; i < numTreeParticlesInUse; i++) {
-                    const i3 = i * 3;
-                    
-                    // 1. 細微漂浮運動 (基於原始位置 + 噪聲)
-                    positions[i3] = basePositions[i].x + Math.sin(elapsed * 1.5 + i) * 0.03;
-                    positions[i3 + 1] = basePositions[i].y + Math.cos(elapsed * 0.7 + i * 0.1) * 0.05;
-                    positions[i3 + 2] = basePositions[i].z + Math.cos(elapsed * 1.5 + i) * 0.03;
+            // Tree Particle 'Breathing' (Scale/Opacity Sync Flash)
+            const positions = particleTree.geometry.attributes.position.array;
+            const colors = particleTree.geometry.attributes.color.array;
+            const baseColor = new THREE.Color(0x187352);
+            const breathScale = 0.005; // Small scale change
+            const breathOpacity = Math.sin(elapsed * 2) * 0.3 + 0.7; // Opacity 0.4 to 1.0
 
-                    // 2. 隨機閃爍效果 (改變大小)
-                    sizes[i] = THREE.MathUtils.clamp(
-                        sizes[i] + Math.sin(elapsed * (3 + i * 0.01) + i) * 0.5,
-                        0.5, 
-                        8
-                    );
-                    
-                    // 3. 自動顏色變換 (基於時間 + 粒子位置)
-                    const particleHue = (hueShift + basePositions[i].y * 0.05) % 1;
-                    color.setHSL(particleHue, 1.0, 0.7 + Math.sin(elapsed * 5 + i3) * 0.2); // 亮度也隨時間閃爍
-                    
-                    colors[i3] = color.r;
-                    colors[i3 + 1] = color.g;
-                    colors[i3 + 2] = color.b;
-                }
+            particleTree.material.opacity = breathOpacity;
+            particleTree.scale.set(1 + Math.sin(elapsed * 0.5) * breathScale, 1 + Math.sin(elapsed * 0.5) * breathScale, 1 + Math.sin(elapsed * 0.5) * breathScale);
 
-                treeParticleSystem.geometry.attributes.position.needsUpdate = true;
-                treeParticleSystem.geometry.attributes.color.needsUpdate = true;
-                treeParticleSystem.geometry.attributes.size.needsUpdate = true;
+            // 2. Decoration Particles Flowing Upwards (Spiral)
+            const decoPositions = decorationParticles.geometry.attributes.position.array;
+            const decoProgress = decorationParticles.geometry.attributes.spiralProgress.array;
+            const flowRate = 0.1 * delta;
+            const height = 100;
+            const radius = 40;
 
-                // 頂星閃爍
-                treeParticleSystem.treeStar.material.size = 0.5 + Math.sin(elapsed * 8) * 0.4;
+            for (let i = 0; i < decoProgress.length; i++) {
+                // Update flow progress
+                decoProgress[i] = (decoProgress[i] + flowRate) % 1;
+
+                // Map progress to height (0 to 1 -> 0 to 100)
+                const h = decoProgress[i] * height;
+
+                // Calculate radius based on height (cone shape)
+                const r = (1 - h / height) * radius * 0.8;
+
+                // Calculate angle based on flow progress (spiral)
+                const theta = decoProgress[i] * Math.PI * 10; // 10 full spirals
+
+                decoPositions[i * 3 + 0] = r * Math.cos(theta);
+                decoPositions[i * 3 + 1] = h;
+                decoPositions[i * 3 + 2] = r * Math.sin(theta);
             }
+            decorationParticles.geometry.attributes.position.needsUpdate = true;
 
-            // 2. 星空背景粒子漂浮和閃爍 (匯聚在樹下)
-            if (starParticleSystem) {
-                const starPositions = starParticleSystem.geometry.attributes.position.array;
-                const starBasePositions = starParticleSystem.geometry.basePositions;
-                const starSizes = starParticleSystem.geometry.attributes.size.array;
-                const numStarParticlesInUse = starSizes.length;
-                
-                // 慢速旋轉星空背景
-                starParticleSystem.rotation.y += 0.0002; 
-                
-                for (let i = 0; i < numStarParticlesInUse; i++) {
-                     const i3 = i * 3;
-                     
-                     // 讓星星輕微漂移，增加宇宙流動感
-                     // 增加 Y 軸漂移的幅度，讓粒子感覺在底部輕微浮動
-                     starPositions[i3] = starBasePositions[i].x + Math.sin(elapsed * 0.1 + i) * 0.05;
-                     starPositions[i3 + 1] = starBasePositions[i].y + Math.cos(elapsed * 0.15 + i) * 0.05;
-                     starPositions[i3 + 2] = starBasePositions[i].z + Math.sin(elapsed * 0.1 + i) * 0.05;
+            // 3. Foreground Text Animation
+            textMesh.position.y = 90 + Math.sin(elapsed * 0.5) * 5; // Slow up/down float
+            const textScale = 1 + Math.sin(elapsed * 1) * 0.02; // Micro breathing scale
+            textMesh.scale.set(textScale, textScale, textScale);
 
-                     // 星空粒子閃爍 (改變大小)
-                    starSizes[i] = THREE.MathUtils.clamp(
-                        starSizes[i] + Math.sin(elapsed * (1 + i * 0.001) + i) * 0.1,
-                        0.5, 
-                        3.0
-                    );
+            // 4. Background Snow (Slow Downward Drift)
+            const snowPositions = snowParticles.geometry.attributes.position.array;
+            const snowSpeed = 5 * delta;
+            for (let i = 1; i < snowPositions.length; i += 3) {
+                snowPositions[i] -= snowSpeed;
+                if (snowPositions[i] < -100) {
+                    snowPositions[i] = 700; // Reset to top
                 }
-                starParticleSystem.geometry.attributes.position.needsUpdate = true;
-                starParticleSystem.geometry.attributes.size.needsUpdate = true;
             }
+            snowParticles.geometry.attributes.position.needsUpdate = true;
 
-            controls.update(); 
+            // Slow background star rotation (Nebula effect)
+            backgroundStars.rotation.y += treeRotationRate * 0.5;
+
             renderer.render(scene, camera);
         }
 
-        // --- 事件監聽器 ---
-        document.addEventListener('DOMContentLoaded', () => {
-            init();
-            animate();
+        // --- 5. Interactivity ---
+        
+        function setupInteractivity() {
+            // Gyroscope/Device Orientation Interaction
+            if (window.DeviceOrientationEvent) {
+                window.addEventListener('deviceorientation', handleOrientation, true);
+                isDeviceOrientationSupported = true;
+                document.getElementById('interaction-message').innerHTML = '（支持设备倾斜（陀螺仪）、滑动变换视角，以及触控粒子爆破）';
+            } else {
+                document.getElementById('interaction-message').innerHTML = '（陀螺仪不支持，但支持滑动变换视角和触控粒子爆破）';
+            }
 
-            // 音樂切換按鈕
-            document.getElementById('toggleMusic').addEventListener('click', toggleMusic);
-        });
+            // Click/Touch Feedback (Note: Touch start also triggers click handler)
+            window.addEventListener('click', handleInteractionClick, false);
+            // Mouse Drag Listeners
+            window.addEventListener('mousedown', onMouseDown, false);
+            window.addEventListener('mouseup', onMouseUp, false);
+            window.addEventListener('mousemove', onMouseMove, false);
+            // Touch Drag Listeners
+            window.addEventListener('touchstart', onTouchStart, false);
+            window.addEventListener('touchend', onTouchEnd, false);
+            window.addEventListener('touchmove', onTouchMove, false);
+
+            // Animation for Camera adjustment based on Gyroscope/Drag
+            function updateCamera() {
+                // --- 核心修复：将拖动旋转应用到 Pivot (支点) 上 ---
+                // Pivot 旋转: 产生环绕树体的轨道效果
+                pivot.rotation.y += (targetRotationY - pivot.rotation.y) * 0.05;
+                pivot.rotation.x += (targetRotationX - pivot.rotation.x) * 0.05;
+
+                // Camera 旋转: 仅用于陀螺仪（ subtle head tilt effect）
+                camera.rotation.x += (gyroOffsetX - camera.rotation.x) * 0.05;
+                camera.rotation.y += (gyroOffsetY - camera.rotation.y) * 0.05;
+
+                requestAnimationFrame(updateCamera);
+            }
+            updateCamera();
+        }
+
+        function handleOrientation(event) {
+            const alpha = event.alpha ? THREE.MathUtils.degToRad(event.alpha) : 0; // z-axis (rotation)
+            const beta = event.beta ? THREE.MathUtils.degToRad(event.beta) : 0;   // x-axis (front-back tilt)
+            const gamma = event.gamma ? THREE.MathUtils.degToRad(event.gamma) : 0; // y-axis (side-to-side tilt)
+
+            // Clamp the input for subtle camera movement
+            const maxTilt = 0.5; // Max rotation in radians
+            
+            // Calculate offset relative to the base drag rotation
+            gyroOffsetX = THREE.MathUtils.clamp(beta * 0.1, -maxTilt, maxTilt);
+            gyroOffsetY = THREE.MathUtils.clamp(gamma * 0.1, -maxTilt, maxTilt);
+        }
+        
+        // --- Mouse Drag Handlers ---
+        function onMouseDown(event) {
+            isDragging = true;
+            previousMousePosition = { x: event.clientX, y: event.clientY };
+        }
+
+        function onMouseUp(event) {
+            isDragging = false;
+        }
+
+        function onMouseMove(event) {
+            if (!isDragging) return;
+
+            const deltaX = event.clientX - previousMousePosition.x;
+            const deltaY = event.clientY - previousMousePosition.y;
+
+            // Update cumulative rotation targets based on drag movement
+            targetRotationY += deltaX * dragSensitivity;
+            targetRotationX += deltaY * dragSensitivity;
+
+            // Clamp vertical rotation (X-axis) to prevent viewing upside down
+            const maxVerticalRotation = Math.PI / 2 - 0.1;
+            targetRotationX = THREE.MathUtils.clamp(targetRotationX, -maxVerticalRotation, maxVerticalRotation);
+
+            previousMousePosition = { x: event.clientX, y: event.clientY };
+        }
+        
+        // --- Touch Drag Handlers ---
+        function onTouchStart(event) {
+            if (event.touches.length === 1) {
+                // Prevent default scroll/zoom behavior
+                // event.preventDefault(); // Moved to touchmove for better click handling
+                isDragging = true;
+                previousMousePosition = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+            }
+            // Trigger particle burst/audio start handler
+            handleInteractionClick(event.touches[0]); 
+        }
+
+        function onTouchEnd(event) {
+            isDragging = false;
+        }
+
+        function onTouchMove(event) {
+            if (!isDragging || event.touches.length !== 1) return;
+
+            const deltaX = event.touches[0].clientX - previousMousePosition.x;
+            const deltaY = event.touches[0].clientY - previousMousePosition.y;
+
+            targetRotationY += deltaX * dragSensitivity;
+            targetRotationX += deltaY * dragSensitivity;
+
+            const maxVerticalRotation = Math.PI / 2 - 0.1;
+            targetRotationX = THREE.MathUtils.clamp(targetRotationX, -maxVerticalRotation, maxVerticalRotation);
+
+            previousMousePosition = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+
+            // Prevent default scroll behavior
+            event.preventDefault(); 
+        }
+
+        function handleInteractionClick(event) {
+            // Start audio on first interaction
+            startAudio();
+
+            // Calculate mouse position in normalized device coordinates (-1 to +1)
+            const mouse = new THREE.Vector2();
+            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = - (event.clientY / window.innerHeight) * 2 + 1;
+
+            // Raycasting to find intersection with the scene (or just a close point)
+            const raycaster = new THREE.Raycaster();
+            raycaster.setFromCamera(mouse, camera);
+
+            // Create a small, temporary particle burst
+            const burstPoint = raycaster.ray.at(50); // Place burst 50 units away from camera
+
+            createParticleBurst(burstPoint);
+        }
+
+        function createParticleBurst(position) {
+            const burstCount = 100;
+            const positions = new Float32Array(burstCount * 3);
+            const velocities = new Float32Array(burstCount * 3);
+            const colors = new Float32Array(burstCount * 3);
+
+            const geometry = new THREE.BufferGeometry();
+            const color = new THREE.Color(0xFFFFFF); // Bright flash
+
+            for (let i = 0; i < burstCount; i++) {
+                // Initial position at the click point
+                positions[i * 3 + 0] = position.x;
+                positions[i * 3 + 1] = position.y;
+                positions[i * 3 + 2] = position.z;
+
+                // Random outward velocity
+                velocities[i * 3 + 0] = (Math.random() - 0.5) * 50;
+                velocities[i * 3 + 1] = (Math.random() - 0.5) * 50;
+                velocities[i * 3 + 2] = (Math.random() - 0.5) * 50;
+
+                // Color is white/gold
+                if (Math.random() > 0.5) {
+                    color.setHex(0xFFD700); // Gold
+                } else {
+                    color.setHex(0xFFFFFF); // White
+                }
+                color.toArray(colors, i * 3);
+            }
+
+            geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
+            geometry.setAttribute('velocity', new THREE.BufferAttribute(velocities, 3));
+            geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+            geometry.setAttribute('life', new THREE.BufferAttribute(new Float32Array(burstCount).fill(1.0), 1)); // Life attribute
+
+            const material = new THREE.PointsMaterial({
+                size: 5,
+                vertexColors: true,
+                blending: THREE.AdditiveBlending,
+                transparent: true,
+                depthWrite: false
+            });
+
+            const burst = new THREE.Points(geometry, material);
+            scene.add(burst);
+
+            // Animation function for the burst (runs only once)
+            const burstClock = new THREE.Clock();
+            function animateBurst() {
+                const delta = burstClock.getDelta();
+                const positionAttribute = burst.geometry.attributes.position;
+                const velocityAttribute = burst.geometry.attributes.velocity;
+                const lifeAttribute = burst.geometry.attributes.life;
+                let aliveCount = 0;
+
+                for (let i = 0; i < burstCount; i++) {
+                    const life = lifeAttribute.array[i];
+                    if (life > 0) {
+                        // Apply velocity and gravity (simple fall)
+                        positionAttribute.array[i * 3 + 0] += velocityAttribute.array[i * 3 + 0] * delta;
+                        positionAttribute.array[i * 3 + 1] += velocityAttribute.array[i * 3 + 1] * delta;
+                        positionAttribute.array[i * 3 + 2] += velocityAttribute.array[i * 3 + 2] * delta;
+                        
+                        // Fade out
+                        lifeAttribute.array[i] -= delta * 2;
+                        
+                        // Update material opacity
+                        burst.material.opacity = lifeAttribute.array[i]; 
+                        aliveCount++;
+                    } else {
+                         // Move dead particles off-screen to stop rendering them
+                        positionAttribute.array[i * 3 + 0] = 0;
+                        positionAttribute.array[i * 3 + 1] = 10000;
+                        positionAttribute.array[i * 3 + 2] = 0;
+                    }
+                }
+
+                positionAttribute.needsUpdate = true;
+                lifeAttribute.needsUpdate = true;
+
+                if (aliveCount > 0) {
+                    requestAnimationFrame(animateBurst);
+                } else {
+                    // Clean up burst object
+                    scene.remove(burst);
+                    burst.geometry.dispose();
+                    burst.material.dispose();
+                }
+            }
+
+            animateBurst();
+        }
+
+        // --- Window Resize Handling ---
+        function onWindowResize() {
+            // FIX: Added check to ensure camera and renderer are initialized before resizing
+            if (camera && renderer) {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            }
+        }
+
+        window.addEventListener('resize', onWindowResize, false);
+
+        // --- Start Application ---
+        document.getElementById('overlay').addEventListener('click', () => {
+            document.getElementById('overlay').style.display = 'none';
+            init();
+            startAudio();
+        }, { once: true });
+
     </script>
 </body>
 </html>
